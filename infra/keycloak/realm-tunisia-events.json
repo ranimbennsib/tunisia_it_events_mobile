@@ -48,6 +48,17 @@
       "directAccessGrantsEnabled": false,
       "serviceAccountsEnabled": true,
       "protocol": "openid-connect"
+    },
+        {
+      "clientId": "account-service",
+      "name": "Tunisia IT Events - Account Service",
+      "enabled": true,
+      "publicClient": false,
+      "secret": "account-service-secret",
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": true,
+      "protocol": "openid-connect"
     }
   ],
   "users": [
@@ -80,6 +91,15 @@
       "emailVerified": true,
       "credentials": [{ "type": "password", "value": "User123!", "temporary": false }],
       "realmRoles": ["USER"]
+    },  
+    
+    {
+      "username": "service-account-account-service",
+      "enabled": true,
+      "serviceAccountClientId": "account-service",
+      "clientRoles": {
+        "realm-management": ["manage-users", "view-users", "query-users", "view-realm"]
+      }
     }
   ]
 }
