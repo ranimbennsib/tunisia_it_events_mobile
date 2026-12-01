@@ -65,13 +65,6 @@ public class OrganizerEventService {
         int activeRegistrations = mayHaveRegistrants
                 ? registrationClient.countActiveRegistrations(eventId).count()   // appel Feign + circuit breaker
                 : 0;
-
-        // payant en ligne avec inscrits : suppression refusée (remboursements à gérer)
-        if (event.getPaymentMode() == PaymentMode.ONLINE && activeRegistrations > 0) {
-            throw new IllegalStateException(
-                    "This paid event has registrations and cannot be deleted");
-        }
-
         boolean upcoming = event.getEndDate().isAfter(LocalDateTime.now());
 
         repository.delete(event);
