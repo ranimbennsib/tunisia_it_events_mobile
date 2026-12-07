@@ -1,0 +1,124 @@
+# =====================================================================
+#  API Gateway (Spring Cloud Gateway) - servie par le Config Service
+#  Point d'entrée unique : http://localhost:8089
+#  lb://<nom-eureka> = l'adresse du service est trouvée dynamiquement dans Eureka
+# =====================================================================
+
+spring:
+  cloud:
+    gateway:
+      server:
+        webflux:
+          # Délais vers les services
+          httpclient:
+            connect-timeout: 2000
+            response-timeout: 10s
+
+          # CORS pour le frontend web (Angular) ; l'application mobile n'en a pas besoin
+          globalcors:
+            cors-configurations:
+              '[/**]':
+                allowed-origin-patterns:
+                  - "http://localhost:*"
+                  - "http://127.0.0.1:*"
+                allowed-methods: [GET, POST, PUT, PATCH, DELETE, OPTIONS]
+                allowed-headers: "*"
+                exposed-headers: [X-Request-Id]
+                allow-credentials: true
+                max-age: 3600
+
+          default-filters:
+            - DedupeResponseHeader=Access-Control-Allow-Origin Access-Control-Allow-Credentials, RETAIN_FIRST
+
+          routes:
+            # ---------- Account Service (Spring Boot) ----------
+            - id: account-service
+              uri: lb://account-service
+              predicates:
+                - Path=/api/auth/**,/api/accounts/**,/api/admin/accounts/**
+              filters:
+                - name: CircuitBreaker
+                  args:
+                    name: accountService
+                    fallbackUri: forward:/fallback/account-service
+
+            # ---------- Profile Service (Spring Boot) ----------
+            - id: profile-service
+              uri: lb://profile-service
+              predicates:
+                - Path=/api/profiles/**,/api/admin/profiles/**
+              filters:
+                - name: CircuitBreaker
+                  args:
+                    name: profileService
+                    fallbackUri: forward:/fallback/profile-service
+
+            # ---------- Event Service (Spring Boot) ----------
+            # inclut /api/events/{id}/weather (service externe Open-Meteo)
+            - id: event-service
+              uri: lb://event-service
+              predicates:
+                - Path=/api/events/**,/api/admin/events/**,/api/organizers/*/events/**
+              filters:
+                - name: CircuitBreaker
+                  args:
+                    name: eventService
+                    fallbackUri: forward:/fallback/event-service
+
+            # ---------- Registration Service (Express / Node) ----------
+            - id: registration-service
+              uri: lb://registration-service
+              predicates:
+                - Path=/api/registrations/**,/api/favorites/**,/api/admin/registrations/**
+              filters:
+                - name: CircuitBreaker
+                  args:
+                    name: registrationService
+                    fallbackUri: forward:/fallback/registration-service
+
+  # Sécurité OAuth2 : validation des jetons Keycloak (realm tunisia-events)
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          issuer-uri: http://localhost:8180/realms/tunisia-events
+
+# ---------------------------------------------------------------------
+#  Circuit Breaker (Resilience4j réactif) appliqué à chaque route
+# ---------------------------------------------------------------------
+resilience4j:
+  circuitbreaker:
+    configs:
+      default:
+        sliding-window-type: COUNT_BASED
+        sliding-window-size: 10
+        minimum-number-of-calls: 5
+        failure-rate-threshold: 50
+        slow-call-duration-threshold: 5s
+        slow-call-rate-threshold: 80
+        wait-duration-in-open-state: 10s
+        permitted-number-of-calls-in-half-open-state: 3
+        automatic-transition-from-open-to-half-open-enabled: true
+        register-health-indicator: true
+  timelimiter:
+    configs:
+      default:
+        # au-delà, la requête est coupée et la réponse de secours est renvoyée
+        timeout-duration: 8s
+
+# ---------------------------------------------------------------------
+#  Supervision : /actuator/gateway/routes, /actuator/circuitbreakers, /actuator/prometheus
+# ---------------------------------------------------------------------
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus,gateway,circuitbreakers,circuitbreakerevents
+  endpoint:
+    gateway:
+      access: read-only
+    health:
+      show-details: always
+  health:
+    circuitbreakers:
+      enabled: true
