@@ -1,5 +1,18 @@
 name: tunisia-events
 
+x-spring-env: &spring-env
+  SPRING_CONFIG_IMPORT: optional:configserver:http://config-service:9999
+  EUREKA_CLIENT_SERVICEURL_DEFAULTZONE: http://eureka-server:8761/eureka
+  SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+  SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_JWK_SET_URI: http://keycloak:8080/realms/tunisia-events/protocol/openid-connect/certs
+  JAVA_OPTS: -Xmx300m
+
+x-healthcheck-spring: &hc-defaults
+  interval: 10s
+  timeout: 5s
+  retries: 20
+  start_period: 60s
+
 services:
   postgres:
     image: postgres:16
@@ -38,6 +51,12 @@ services:
       KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
       KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
       KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 > /dev/null 2>&1"]
+      interval: 10s
+      timeout: 10s
+      retries: 15
+      start_period: 20s
 
   keycloak:
     image: quay.io/keycloak/keycloak:26.0
@@ -55,10 +74,149 @@ services:
       KC_DB_USERNAME: postgres
       KC_DB_PASSWORD: postgres
       KC_HTTP_PORT: 8080
+      KC_HEALTH_ENABLED: "true"
+      KC_HOSTNAME: http://localhost:8180
+      KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"
     ports:
       - "8180:8080"
     volumes:
       - ./keycloak/realm-tunisia-events.json:/opt/keycloak/data/import/realm-tunisia-events.json:ro
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - |
+          exec 3<>/dev/tcp/localhost/9000
+          echo -e 'GET /health/ready HTTP/1.1\r\nHost: localhost:9000\r\nConnection: close\r\n\r\n' >&3
+          head -n 1 <&3 | grep -q '200'
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 40s
+
+  eureka-server:
+    build: ../backend/eureka-server
+    container_name: tunisia-eureka
+    restart: unless-stopped
+    ports:
+      - "8761:8761"
+    environment:
+      JAVA_OPTS: -Xmx256m
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:8761/actuator/health || exit 1"]
+      <<: *hc-defaults
+
+  config-service:
+    build: ../backend/config-service
+    container_name: tunisia-config
+    restart: unless-stopped
+    depends_on:
+      eureka-server:
+        condition: service_healthy
+    ports:
+      - "9999:9999"
+    environment:
+      SPRING_PROFILES_ACTIVE: native
+      SPRING_CLOUD_CONFIG_SERVER_NATIVE_SEARCHLOCATIONS: file:/config-repo/
+      EUREKA_CLIENT_SERVICEURL_DEFAULTZONE: http://eureka-server:8761/eureka
+      JAVA_OPTS: -Xmx256m
+    volumes:
+      - ../backend/config-repo:/config-repo:ro
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:9999/actuator/health || exit 1"]
+      <<: *hc-defaults
+
+  account-service:
+    build: ../backend/account-service
+    container_name: tunisia-account
+    restart: unless-stopped
+    depends_on: &spring-deps
+      postgres: { condition: service_healthy }
+      kafka: { condition: service_healthy }
+      keycloak: { condition: service_healthy }
+      eureka-server: { condition: service_healthy }
+      config-service: { condition: service_healthy }
+    ports:
+      - "8081:8081"
+    environment:
+      <<: *spring-env
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/account_db
+      KEYCLOAK_SERVER_URL: http://keycloak:8080
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:8081/actuator/health || exit 1"]
+      <<: *hc-defaults
+
+  profile-service:
+    build: ../backend/profile-service
+    container_name: tunisia-profile
+    restart: unless-stopped
+    depends_on: *spring-deps
+    ports:
+      - "8082:8082"
+    environment:
+      <<: *spring-env
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/profile_db
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:8082/actuator/health || exit 1"]
+      <<: *hc-defaults
+
+  event-service:
+    build: ../backend/event-service
+    container_name: tunisia-event
+    restart: unless-stopped
+    depends_on: *spring-deps
+    ports:
+      - "8083:8083"
+    environment:
+      <<: *spring-env
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/event_db
+    volumes:
+      - event-uploads:/app/uploads
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:8083/actuator/health || exit 1"]
+      <<: *hc-defaults
+
+  registration-service:
+    build: ../backend/registration-service
+    container_name: tunisia-registration
+    restart: unless-stopped
+    depends_on: *spring-deps
+    ports:
+      - "8084:8084"
+    environment:
+      CONFIG_SERVER_URL: http://config-service:9999
+      DB_HOST: postgres
+      DB_PORT: "5432"
+      KAFKA_BROKERS: kafka:29092
+      EUREKA_URL: http://eureka-server:8761/eureka
+      EUREKA_INSTANCE_HOST: registration-service
+      EUREKA_INSTANCE_IP: registration-service
+      KEYCLOAK_JWKS_URI: http://keycloak:8080/realms/tunisia-events/protocol/openid-connect/certs
+      EVENT_SERVICE_URL: http://event-service:8083
+      ACCOUNT_SERVICE_URL: http://account-service:8081
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8084/actuator/health > /dev/null || exit 1"]
+      <<: *hc-defaults
+
+  api-gateway:
+    build: ../backend/api-gateway
+    container_name: tunisia-gateway
+    restart: unless-stopped
+    depends_on:
+      keycloak: { condition: service_healthy }
+      eureka-server: { condition: service_healthy }
+      config-service: { condition: service_healthy }
+      account-service: { condition: service_healthy }
+      profile-service: { condition: service_healthy }
+      event-service: { condition: service_healthy }
+      registration-service: { condition: service_healthy }
+    ports:
+      - "8089:8089"
+    environment:
+      <<: *spring-env
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:8089/actuator/health || exit 1"]
+      <<: *hc-defaults
 
 volumes:
   pgdata:
+  event-uploads:
