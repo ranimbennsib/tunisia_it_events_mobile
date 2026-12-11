@@ -42,7 +42,11 @@ public class SecurityConfig {
                         .pathMatchers("/actuator/**", "/fallback/**").permitAll()
                         // routes internes entre services : jamais exposées à l'extérieur
                         .pathMatchers("/internal/**", "/api/internal/**").denyAll()
-
+                         .pathMatchers("/eureka-server/**", "/config-service/**").denyAll()
+                        .pathMatchers(HttpMethod.GET, "/event-service/api/events/**").permitAll()
+                        .pathMatchers(HttpMethod.GET, "/registration-service/api/registrations/event/*/count").permitAll()
+                        .pathMatchers("/*/api/admin/**").hasRole("ADMIN")
+                        .pathMatchers("/*/api/organizers/**").hasRole("ORGANIZER")
                         // ---- routes publiques ----
                         .pathMatchers(HttpMethod.POST, "/api/auth/register").permitAll()
                         .pathMatchers(HttpMethod.GET, "/api/events/**").permitAll()
