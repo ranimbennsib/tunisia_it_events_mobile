@@ -28,4 +28,13 @@ public class KafkaTopicsConfig {
     public NewTopic eventCancelledTopic() {
         return TopicBuilder.name(EventTopics.EVENT_CANCELLED).partitions(1).replicas(1).build();
     }
+        @Bean
+    public NewTopic registrationConfirmedTopic() {
+        return TopicBuilder.name(EventTopics.REGISTRATION_CONFIRMED).partitions(1).replicas(1).build();
+    }
+
+    @Bean
+    public NewTopic registrationCancelledTopic() {
+        return TopicBuilder.name(EventTopics.REGISTRATION_CANCELLED).partitions(1).replicas(1).build();
+    }
 }

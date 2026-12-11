@@ -35,7 +35,7 @@ public class Event {
     private String city;
     private String address;
     private int capacity;
-
+    private Integer registeredCount;
     @Enumerated(EnumType.STRING)
     private PaymentMode paymentMode;
 
